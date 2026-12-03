@@ -328,7 +328,7 @@ impl<M: Measurement> BenchmarkGroup<'_, M> {
             }
             Mode::List(_) => {
                 if do_run {
-                    println!("{}: benchmark", id);
+                    println!("{}: benchmark", id.id());
                 }
             }
             Mode::Test => {
