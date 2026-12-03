@@ -113,10 +113,7 @@ fn estimates(
     output_directory: &Path,
 ) -> (ChangeEstimates, ChangeDistributions) {
     fn stats(a: &Sample<f64>, b: &Sample<f64>) -> (f64, f64) {
-        (
-            a.mean() / b.mean() - 1.,
-            a.percentiles().median() / b.percentiles().median() - 1.,
-        )
+        (a.mean() / b.mean() - 1., a.median() / b.median() - 1.)
     }
 
     let cl = config.confidence_level;

@@ -62,15 +62,11 @@ where
     /// - Time: `O(length)`
     /// - Memory: `O(length)`
     pub fn median_abs_dev(&self, median: Option<A>) -> A {
-        let median = median.unwrap_or_else(|| self.percentiles().median());
+        let median = median.unwrap_or_else(|| self.median());
 
-        // NB Although this operation can be SIMD accelerated, the gain is negligible because the
-        // bottle neck is the sorting operation which is part of the computation of the median
-        let abs_devs = self.iter().map(|&x| (x - median).abs()).collect::<Vec<_>>();
+        let mut abs_devs = self.iter().map(|&x| (x - median).abs()).collect::<Vec<_>>();
 
-        let abs_devs: &Self = Self::new(&abs_devs);
-
-        abs_devs.percentiles().median() * A::from_f64(1.4826)
+        median_in_place(&mut abs_devs) * A::from_f64(1.4826)
     }
 
     /// Returns the median absolute deviation as a percentage of the median
@@ -79,7 +75,7 @@ where
     /// - Memory: `O(length)`
     pub fn median_abs_dev_pct(&self) -> A {
         let _100 = A::from_usize(100);
-        let median = self.percentiles().median();
+        let median = self.median();
         let mad = self.median_abs_dev(Some(median));
 
         (mad / median) * _100
@@ -244,10 +240,24 @@ where
         self.percentiles().iqr()
     }
 
-    #[cfg(test)]
+    /// Returns the median, equal to `self.percentiles().median()`
+    ///
+    /// - Time: `O(length)`
     pub fn median(&self) -> A {
-        self.percentiles().median()
+        median_in_place(&mut self.to_vec())
     }
+}
+
+/// `Percentiles::median` without the full sort: only the two middle order statistics are needed.
+fn median_in_place<A: Float>(v: &mut [A]) -> A {
+    let len = v.len() - 1;
+    let rank = A::from_f64(0.5) * A::from_usize(len);
+    let n = len / 2;
+    let (_, &mut floor, rest) = v.select_nth_unstable_by(n, |a, b| {
+        a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let ceiling = rest.iter().copied().fold(rest[0], A::min);
+    floor + (ceiling - floor) * (rank - A::from_usize(n))
 }
 
 impl<A> ops::Deref for Sample<A> {
@@ -256,4 +266,41 @@ impl<A> ops::Deref for Sample<A> {
     fn deref(&self) -> &[A] {
         &self.0
     }
+}
+
+#[cfg(test)]
+macro_rules! test {
+    ($ty:ident) => {
+        mod $ty {
+            use quickcheck::quickcheck;
+            use quickcheck::TestResult;
+
+            use crate::stats::univariate::Sample;
+
+            quickcheck! {
+                fn median_matches_percentiles(size: u8, start: u8) -> TestResult {
+                    let size = size as usize;
+                    let start = start as usize;
+                    if let Some(v) = crate::stats::test::vec::<$ty>(size, start) {
+                        let sample = Sample::new(&v[start..]);
+                        let median = sample.percentiles().median();
+                        let abs_devs = sample.iter().map(|&x| (x - median).abs()).collect::<Vec<_>>();
+                        let mad = Sample::new(&abs_devs).percentiles().median() * 1.4826;
+
+                        TestResult::from_bool(
+                            sample.median() == median && sample.median_abs_dev(None) == mad,
+                        )
+                    } else {
+                        TestResult::discard()
+                    }
+                }
+            }
+        }
+    };
+}
+
+#[cfg(test)]
+mod test {
+    test!(f32);
+    test!(f64);
 }
