@@ -216,7 +216,8 @@ pub fn violin(
                     positions: tics(),
                     labels: all_curves
                         .iter()
-                        .map(|&&(id, _)| gnuplot_escape(id.as_title())),
+                        // Gnuplot interprets percent signs as format specifiers in tick labels.
+                        .map(|&&(id, _)| gnuplot_escape(id.as_title()).replace('%', "%%")),
                 })
         });
 
