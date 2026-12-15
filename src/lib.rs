@@ -354,6 +354,8 @@ pub enum BenchmarkFilter {
 pub struct Criterion<M: Measurement = WallTime> {
     config: BenchmarkConfig,
     filter: BenchmarkFilter,
+    skip_filters: Vec<String>,
+    exact_skip: bool,
     report: Reports,
     output_directory: Option<PathBuf>,
     baseline_directory: String,
@@ -422,6 +424,8 @@ impl Default for Criterion {
                 quick_mode: false,
             },
             filter: BenchmarkFilter::AcceptAll,
+            skip_filters: Vec::new(),
+            exact_skip: false,
             report: reports,
             baseline_directory: "base".to_owned(),
             baseline: Baseline::Save,
@@ -456,6 +460,8 @@ impl<M: Measurement> Criterion<M> {
         Criterion {
             config: self.config,
             filter: self.filter,
+            skip_filters: self.skip_filters,
+            exact_skip: self.exact_skip,
             report: self.report,
             baseline_directory: self.baseline_directory,
             baseline: self.baseline,
@@ -767,13 +773,25 @@ impl<M: Measurement> Criterion<M> {
     /// Configure this criterion struct based on the command-line arguments to
     /// this process.
     #[must_use]
+    pub fn configure_from_args(self) -> Criterion<M> {
+        self.configure_from_iter(std::env::args_os())
+    }
+
     #[allow(clippy::cognitive_complexity)]
-    pub fn configure_from_args(mut self) -> Criterion<M> {
+    fn configure_from_iter(
+        mut self,
+        args: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
+    ) -> Criterion<M> {
         use clap::{value_parser, Arg, Command};
         let matches = Command::new("Criterion Benchmark")
             .arg(Arg::new("FILTER")
                 .help("Skip benchmarks whose names do not contain FILTER.")
                 .index(1))
+            .arg(Arg::new("skip")
+                .long("skip")
+                .value_name("FILTER")
+                .action(clap::ArgAction::Append)
+                .help("Skip benchmarks whose IDs contain FILTER. With --exact, match the whole ID. May be used more than once."))
             .arg(Arg::new("color")
                 .short('c')
                 .long("color")
@@ -930,7 +948,7 @@ To test that the benchmarks work, run `cargo test --benches`
 NOTE: If you see an 'unrecognized option' error using any of the options above, see:
 https://criterion-rs.github.io/book/faq.html
 ")
-            .get_matches();
+            .get_matches_from(args);
 
         if self.connection.is_some() {
             if let Some(color) = matches.get_one::<String>("color") {
@@ -1023,6 +1041,13 @@ https://criterion-rs.github.io/book/faq.html
             BenchmarkFilter::AcceptAll
         };
         self = self.with_benchmark_filter(filter);
+        self.skip_filters = matches
+            .get_many::<String>("skip")
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        self.exact_skip = matches.get_flag("exact");
 
         match matches.get_one("plotting-backend").map(String::as_str) {
             // Use plotting_backend() here to re-use the panic behavior if Gnuplot is not available.
@@ -1143,6 +1168,15 @@ https://criterion-rs.github.io/book/faq.html
     }
 
     fn filter_matches(&self, id: &str) -> bool {
+        if self.skip_filters.iter().any(|filter| {
+            if self.exact_skip {
+                id == filter
+            } else {
+                id.contains(filter)
+            }
+        }) {
+            return false;
+        }
         match &self.filter {
             BenchmarkFilter::AcceptAll => true,
             BenchmarkFilter::Regex(regex) => regex.is_match(id),
@@ -1538,4 +1572,34 @@ pub fn runner(benches: &[&dyn Fn()]) {
         bench();
     }
     Criterion::default().configure_from_args().final_summary();
+}
+
+#[cfg(test)]
+mod cli_filter_tests {
+    use super::Criterion;
+
+    #[test]
+    fn skip_combines_with_positional_filter_and_uses_literal_substrings() {
+        let criterion = Criterion::default()
+            .configure_from_iter(["bench", "^group/", "--skip", "slow", "--skip", "[cached]"]);
+        assert!(criterion.filter_matches("group/fast"));
+        assert!(!criterion.filter_matches("other/fast"));
+        assert!(!criterion.filter_matches("group/slow case"));
+        assert!(!criterion.filter_matches("group/fast [cached]"));
+    }
+
+    #[test]
+    fn skip_respects_exact_without_a_positional_filter() {
+        let criterion =
+            Criterion::default().configure_from_iter(["bench", "--exact", "--skip", "group/slow"]);
+        assert!(!criterion.filter_matches("group/slow"));
+        assert!(criterion.filter_matches("group/slow case"));
+    }
+
+    #[test]
+    fn skip_without_a_positional_filter_keeps_other_benchmarks() {
+        let criterion = Criterion::default().configure_from_iter(["bench", "--skip=slow"]);
+        assert!(!criterion.filter_matches("group/slow case"));
+        assert!(criterion.filter_matches("group/fast"));
+    }
 }

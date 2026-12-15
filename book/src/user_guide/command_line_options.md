@@ -10,6 +10,10 @@ list.
 regular expression matching the benchmark ID. For example, running 
 `cargo bench -- fib_20` would only run benchmarks whose ID contains the string 
 `fib_20`, while `cargo bench -- fib_\d+` would also match `fib_300`.
+* To exclude benchmarks, use `cargo bench -- --skip <substring>`. Repeat
+  `--skip` to exclude multiple patterns. The exclusions are literal, including
+  when the positional filter is a regular expression. With `--exact`, each
+  exclusion matches a complete benchmark ID.
 * To print more detailed output, use `cargo bench -- --verbose`
 * To disable colored output, use `cargo bench -- --color never`
 * To disable plot generation, use `cargo bench -- --noplot`
