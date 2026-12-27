@@ -358,6 +358,7 @@ pub struct Criterion<M: Measurement = WallTime> {
     output_directory: Option<PathBuf>,
     baseline_directory: String,
     baseline: Baseline,
+    save_after_comparison: Option<String>,
     load_baseline: Option<String>,
     all_directories: HashSet<String>,
     all_titles: HashSet<String>,
@@ -425,6 +426,7 @@ impl Default for Criterion {
             report: reports,
             baseline_directory: "base".to_owned(),
             baseline: Baseline::Save,
+            save_after_comparison: None,
             load_baseline: None,
             output_directory: None,
             all_directories: HashSet::new(),
@@ -459,6 +461,7 @@ impl<M: Measurement> Criterion<M> {
             report: self.report,
             baseline_directory: self.baseline_directory,
             baseline: self.baseline,
+            save_after_comparison: self.save_after_comparison,
             load_baseline: self.load_baseline,
             output_directory: self.output_directory,
             all_directories: self.all_directories,
@@ -665,6 +668,7 @@ impl<M: Measurement> Criterion<M> {
     /// Names an explicit baseline and enables overwriting the previous results.
     pub fn save_baseline(mut self, baseline: String) -> Criterion<M> {
         self.baseline_directory = baseline;
+        self.save_after_comparison = None;
         self.baseline = Baseline::Save;
         self
     }
@@ -673,6 +677,7 @@ impl<M: Measurement> Criterion<M> {
     /// Names an explicit baseline and disables overwriting the previous results.
     pub fn retain_baseline(mut self, baseline: String, strict: bool) -> Criterion<M> {
         self.baseline_directory = baseline;
+        self.save_after_comparison = None;
         self.baseline = if strict {
             Baseline::CompareStrict
         } else {
@@ -767,8 +772,16 @@ impl<M: Measurement> Criterion<M> {
     /// Configure this criterion struct based on the command-line arguments to
     /// this process.
     #[must_use]
+    pub fn configure_from_args(self) -> Criterion<M> {
+        self.configure_from_iter(std::env::args_os())
+    }
+
     #[allow(clippy::cognitive_complexity)]
-    pub fn configure_from_args(mut self) -> Criterion<M> {
+    fn configure_from_iter<I, T>(mut self, args: I) -> Criterion<M>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
         use clap::{value_parser, Arg, Command};
         let matches = Command::new("Criterion Benchmark")
             .arg(Arg::new("FILTER")
@@ -800,7 +813,8 @@ impl<M: Measurement> Criterion<M> {
                 .short('s')
                 .long("save-baseline")
                 .default_value("base")
-                .help("Save results under a named baseline."))
+                .conflicts_with("load-baseline")
+                .help("Save results under a named baseline. With --baseline, compare against that baseline before saving."))
             .arg(Arg::new("discard-baseline")
                 .long("discard-baseline")
                 .num_args(0)
@@ -809,7 +823,7 @@ impl<M: Measurement> Criterion<M> {
             .arg(Arg::new("baseline")
                 .short('b')
                 .long("baseline")
-                .conflicts_with_all(["save-baseline", "baseline-lenient"])
+                .conflicts_with("baseline-lenient")
                 .help("Compare to a named baseline. If any benchmarks do not have the specified baseline this command fails."))
             .arg(Arg::new("baseline-lenient")
                 .long("baseline-lenient")
@@ -930,7 +944,7 @@ To test that the benchmarks work, run `cargo test --benches`
 NOTE: If you see an 'unrecognized option' error using any of the options above, see:
 https://criterion-rs.github.io/book/faq.html
 ")
-            .get_matches();
+            .get_matches_from(args);
 
         if self.connection.is_some() {
             if let Some(color) = matches.get_one::<String>("color") {
@@ -1036,6 +1050,7 @@ https://criterion-rs.github.io/book/faq.html
             self = self.without_plots();
         }
 
+        self.save_after_comparison = None;
         if let Some(dir) = matches.get_one::<String>("save-baseline") {
             self.baseline = Baseline::Save;
             dir.clone_into(&mut self.baseline_directory);
@@ -1044,6 +1059,12 @@ https://criterion-rs.github.io/book/faq.html
             self.baseline = Baseline::Discard;
         }
         if let Some(dir) = matches.get_one::<String>("baseline") {
+            // The implicit --save-baseline default must not turn a
+            // comparison-only run into a write to "base".
+            if matches.value_source("save-baseline") == Some(clap::parser::ValueSource::CommandLine)
+            {
+                self.save_after_comparison = matches.get_one::<String>("save-baseline").cloned();
+            }
             self.baseline = Baseline::CompareStrict;
             dir.clone_into(&mut self.baseline_directory);
         }
@@ -1538,4 +1559,39 @@ pub fn runner(benches: &[&dyn Fn()]) {
         bench();
     }
     Criterion::default().configure_from_args().final_summary();
+}
+
+#[test]
+fn compare_and_save_baselines() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Criterion::default()
+            .output_directory(dir.path())
+            .configure_from_iter(args)
+            .without_plots()
+            .sample_size(10)
+            .warm_up_time(Duration::from_millis(10))
+            .measurement_time(Duration::from_millis(20))
+            .nresamples(1000)
+            .bench_function("example", |b| b.iter(|| std::hint::black_box(10)));
+    };
+    run(&["bench", "--bench", "--save-baseline", "original"]);
+    let root = dir.path().join("example");
+    let read = |name: &str| std::fs::read(root.join(name).join("sample.json")).unwrap();
+    let original = read("original");
+
+    run(&[
+        "bench",
+        "--bench",
+        "--baseline",
+        "original",
+        "--save-baseline",
+        "candidate",
+    ]);
+    assert_eq!(read("original"), original);
+    assert_eq!(read("candidate"), read("new"));
+    assert!(root.join("change/estimates.json").exists());
+
+    run(&["bench", "--bench", "--baseline", "original"]);
+    assert!(!root.join("base").exists());
 }
