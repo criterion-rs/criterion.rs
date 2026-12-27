@@ -26,7 +26,15 @@ use super::{LinePlotConfig, PlotContext, PlotData, Plotter};
 use crate::format;
 
 fn gnuplot_escape(string: &str) -> String {
-    string.replace('_', "\\_").replace('\'', "''")
+    string
+        .replace('^', "\\^")
+        .replace('_', "\\_")
+        .replace('\'', "''")
+}
+
+#[test]
+fn escape_gnuplot_superscripts() {
+    assert_eq!(gnuplot_escape("group_1: 2^26"), r"group\_1: 2\^26");
 }
 
 static DEFAULT_FONT: &str = "Helvetica";
