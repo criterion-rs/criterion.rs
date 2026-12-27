@@ -28,6 +28,7 @@ By default, Criterion.rs will compare the measurements against the previous run 
 
 * `--save-baseline <name>` will compare against the named baseline, then overwrite it.
 * `--baseline <name>` will compare against the named baseline without overwriting it. Will fail if the specified baseline is missing any benchmark results.
+* `--baseline master --save-baseline feature` compares the new measurements against `master` and saves them to `feature`. The comparison baseline must exist. Use distinct names to keep the original measurements.
 * `--baseline-lenient <name>` will compare against the named baseline without overwriting it. Will not fail if the specified baseline is missing any benchmark results. This is useful for automatically comparing benchmark results between branches in CI.
 * `--load-baseline <name>` will load the named baseline as the new data set rather than the previous baseline.
 

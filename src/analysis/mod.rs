@@ -251,13 +251,15 @@ pub(crate) fn common<M: Measurement, T: ?Sized>(
             benchmark_file.push("benchmark.json");
             fs::save(&id, &benchmark_file)
         });
-    }
 
-    if criterion.connection.is_none() {
-        if let Baseline::Save = criterion.baseline {
+        let destination = match criterion.baseline {
+            Baseline::Save => Some(&criterion.baseline_directory),
+            _ => criterion.save_after_comparison.as_ref(),
+        };
+        if let Some(dir) = destination {
             copy_new_dir_to_base(
                 id.as_directory_name(),
-                &criterion.baseline_directory,
+                dir,
                 &report_context.output_directory,
             );
         }
